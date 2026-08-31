@@ -1,0 +1,1302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>Realistic 3D Solar System</title>
+
+<style>
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+}
+
+html,body{
+    width:100%;
+    height:100%;
+    overflow:hidden;
+    background:#000;
+    font-family:Arial,sans-serif;
+}
+
+canvas{
+    display:block;
+    cursor:grab;
+}
+
+#info{
+    position:fixed;
+    top:15px;
+    left:15px;
+    z-index:10;
+
+    color:white;
+    background:rgba(0,0,0,.65);
+
+    padding:12px 16px;
+    border-radius:10px;
+
+    border:1px solid rgba(255,255,255,.15);
+
+    pointer-events:none;
+}
+
+#planetInfo{
+    position:fixed;
+    top:15px;
+    right:15px;
+
+    width:270px;
+
+    z-index:10;
+
+    display:none;
+
+    color:white;
+
+    background:rgba(0,0,0,.8);
+
+    padding:15px;
+
+    border-radius:12px;
+
+    border:1px solid rgba(255,255,255,.2);
+}
+
+#planetInfo h2{
+    margin-bottom:8px;
+}
+
+#planetInfo p{
+    color:#ddd;
+    line-height:1.5;
+}
+
+#backButton{
+    position:fixed;
+    right:20px;
+    bottom:20px;
+
+    z-index:20;
+
+    display:none;
+
+    padding:10px 18px;
+
+    background:#174a7a;
+    color:white;
+
+    border:1px solid white;
+    border-radius:8px;
+
+    cursor:pointer;
+}
+</style>
+</head>
+
+<body>
+
+<div id="info">
+    🌌 <b>REALISTIC 3D SOLAR SYSTEM</b><br>
+    <small>Drag • Zoom • Click Planet</small>
+</div>
+
+<div id="planetInfo">
+    <h2 id="planetName"></h2>
+    <p id="planetDetails"></p>
+</div>
+
+<button id="backButton">← Back</button>
+
+
+<!-- STABLE THREE.JS VERSION -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+<script>
+
+if(typeof THREE === "undefined"){
+    document.body.innerHTML =
+        "<h2 style='color:white;padding:30px'>Three.js failed to load. Check internet connection.</h2>";
+    throw new Error("Three.js failed to load");
+}
+
+
+/* =====================================================
+   SCENE
+===================================================== */
+
+const scene = new THREE.Scene();
+
+scene.background = new THREE.Color(0x000005);
+
+
+/* =====================================================
+   CAMERA
+===================================================== */
+
+const camera = new THREE.PerspectiveCamera(
+    55,
+    window.innerWidth / window.innerHeight,
+    0.1,
+    5000
+);
+
+
+/* =====================================================
+   RENDERER
+===================================================== */
+
+const renderer = new THREE.WebGLRenderer({
+    antialias:true
+});
+
+renderer.setSize(
+    window.innerWidth,
+    window.innerHeight
+);
+
+renderer.setPixelRatio(
+    Math.min(window.devicePixelRatio,2)
+);
+
+renderer.outputEncoding = THREE.sRGBEncoding;
+
+document.body.appendChild(
+    renderer.domElement
+);
+
+
+/* =====================================================
+   CAMERA CONTROL
+===================================================== */
+
+let distance = 340;
+let yaw = 0;
+let pitch = -0.35;
+
+let dragging = false;
+let moved = false;
+
+let startX = 0;
+let startY = 0;
+
+const target = new THREE.Vector3(0,0,0);
+
+
+function updateCamera(){
+
+    pitch = Math.max(
+        -1.35,
+        Math.min(1.35,pitch)
+    );
+
+    camera.position.x =
+        target.x +
+        distance *
+        Math.cos(pitch) *
+        Math.sin(yaw);
+
+    camera.position.y =
+        target.y +
+        distance *
+        Math.sin(pitch);
+
+    camera.position.z =
+        target.z +
+        distance *
+        Math.cos(pitch) *
+        Math.cos(yaw);
+
+    camera.lookAt(target);
+}
+
+updateCamera();
+
+
+/* =====================================================
+   MOUSE CONTROL
+===================================================== */
+
+renderer.domElement.addEventListener(
+    "mousedown",
+    function(e){
+
+        dragging = true;
+        moved = false;
+
+        startX = e.clientX;
+        startY = e.clientY;
+
+        renderer.domElement.style.cursor = "grabbing";
+    }
+);
+
+
+window.addEventListener(
+    "mousemove",
+    function(e){
+
+        if(!dragging) return;
+
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+
+        if(Math.abs(dx) > 3 || Math.abs(dy) > 3){
+            moved = true;
+        }
+
+        yaw -= dx * 0.008;
+        pitch += dy * 0.008;
+
+        startX = e.clientX;
+        startY = e.clientY;
+    }
+);
+
+
+window.addEventListener(
+    "mouseup",
+    function(){
+
+        dragging = false;
+
+        renderer.domElement.style.cursor = "grab";
+    }
+);
+
+
+/* =====================================================
+   ZOOM
+===================================================== */
+
+renderer.domElement.addEventListener(
+    "wheel",
+    function(e){
+
+        e.preventDefault();
+
+        distance += e.deltaY * 0.15;
+
+        distance = Math.max(
+            20,
+            Math.min(900,distance)
+        );
+    },
+    {passive:false}
+);
+
+
+/* =====================================================
+   LIGHTS
+===================================================== */
+
+scene.add(
+    new THREE.AmbientLight(
+        0xffffff,
+        0.18
+    )
+);
+
+
+const sunLight = new THREE.PointLight(
+    0xffffff,
+    3.5,
+    1800
+);
+
+scene.add(sunLight);
+
+
+/* =====================================================
+   STARS
+===================================================== */
+
+function createStars(){
+
+    const geometry =
+        new THREE.BufferGeometry();
+
+    const count = 14000;
+
+    const positions =
+        new Float32Array(count * 3);
+
+    for(let i=0;i<count*3;i+=3){
+
+        const radius =
+            500 + Math.random()*2200;
+
+        const theta =
+            Math.random()*Math.PI*2;
+
+        const phi =
+            Math.acos(
+                2*Math.random()-1
+            );
+
+        positions[i] =
+            radius *
+            Math.sin(phi) *
+            Math.cos(theta);
+
+        positions[i+1] =
+            radius *
+            Math.cos(phi);
+
+        positions[i+2] =
+            radius *
+            Math.sin(phi) *
+            Math.sin(theta);
+    }
+
+    geometry.setAttribute(
+        "position",
+        new THREE.BufferAttribute(
+            positions,
+            3
+        )
+    );
+
+    const material =
+        new THREE.PointsMaterial({
+            color:0xffffff,
+            size:1.25,
+            sizeAttenuation:true
+        });
+
+    return new THREE.Points(
+        geometry,
+        material
+    );
+}
+
+
+const stars = createStars();
+
+scene.add(stars);
+
+
+/* =====================================================
+   PROCEDURAL PLANET TEXTURE
+===================================================== */
+
+function createPlanetTexture(baseColor, type){
+
+    const canvas =
+        document.createElement("canvas");
+
+    canvas.width = 512;
+    canvas.height = 256;
+
+    const ctx =
+        canvas.getContext("2d");
+
+    ctx.fillStyle = baseColor;
+
+    ctx.fillRect(
+        0,
+        0,
+        canvas.width,
+        canvas.height
+    );
+
+
+    if(type === "earth"){
+
+        /* OCEAN */
+
+        ctx.fillStyle = "#1464b8";
+
+        ctx.fillRect(
+            0,
+            0,
+            512,
+            256
+        );
+
+
+        /* CONTINENTS */
+
+        for(let i=0;i<55;i++){
+
+            ctx.fillStyle =
+                i%2===0
+                ? "#2e7d32"
+                : "#5c8d37";
+
+            ctx.beginPath();
+
+            const x =
+                Math.random()*512;
+
+            const y =
+                Math.random()*256;
+
+            ctx.ellipse(
+                x,
+                y,
+                10+Math.random()*35,
+                5+Math.random()*20,
+                Math.random()*Math.PI,
+                0,
+                Math.PI*2
+            );
+
+            ctx.fill();
+        }
+
+
+        /* CLOUDS */
+
+        ctx.fillStyle =
+            "rgba(255,255,255,0.22)";
+
+        for(let i=0;i<70;i++){
+
+            ctx.beginPath();
+
+            ctx.ellipse(
+                Math.random()*512,
+                Math.random()*256,
+                10+Math.random()*30,
+                2+Math.random()*8,
+                Math.random(),
+                0,
+                Math.PI*2
+            );
+
+            ctx.fill();
+        }
+    }
+
+
+    else if(type === "jupiter"){
+
+        for(let y=0;y<256;y+=12){
+
+            const colors = [
+                "#c99568",
+                "#e2b487",
+                "#b56f4c",
+                "#e8c69b"
+            ];
+
+            ctx.fillStyle =
+                colors[
+                    Math.floor(y/12)%4
+                ];
+
+            ctx.fillRect(
+                0,
+                y,
+                512,
+                8+Math.random()*8
+            );
+        }
+
+        /* GREAT RED SPOT */
+
+        ctx.fillStyle =
+            "rgba(180,70,40,.75)";
+
+        ctx.beginPath();
+
+        ctx.ellipse(
+            350,
+            155,
+            42,
+            18,
+            0,
+            0,
+            Math.PI*2
+        );
+
+        ctx.fill();
+    }
+
+
+    else if(type === "saturn"){
+
+        for(let y=0;y<256;y+=10){
+
+            const c =
+                Math.floor(y/10)%2===0
+                ? "#d9c38d"
+                : "#bfa66f";
+
+            ctx.fillStyle = c;
+
+            ctx.fillRect(
+                0,
+                y,
+                512,
+                10
+            );
+        }
+    }
+
+
+    else if(type === "mars"){
+
+        ctx.fillStyle =
+            "rgba(90,35,15,.45)";
+
+        for(let i=0;i<100;i++){
+
+            ctx.beginPath();
+
+            ctx.arc(
+                Math.random()*512,
+                Math.random()*256,
+                2+Math.random()*12,
+                0,
+                Math.PI*2
+            );
+
+            ctx.fill();
+        }
+    }
+
+
+    else{
+
+        ctx.fillStyle =
+            "rgba(255,255,255,.12)";
+
+        for(let i=0;i<300;i++){
+
+            ctx.fillRect(
+                Math.random()*512,
+                Math.random()*256,
+                1+Math.random()*4,
+                1+Math.random()*4
+            );
+        }
+    }
+
+
+    const texture =
+        new THREE.CanvasTexture(canvas);
+
+    texture.wrapS =
+        THREE.RepeatWrapping;
+
+    texture.wrapT =
+        THREE.ClampToEdgeWrapping;
+
+    return texture;
+}
+
+
+/* =====================================================
+   SUN TEXTURE
+===================================================== */
+
+function createSunTexture(){
+
+    const canvas =
+        document.createElement("canvas");
+
+    canvas.width = 512;
+    canvas.height = 512;
+
+    const ctx =
+        canvas.getContext("2d");
+
+    ctx.fillStyle = "#ff7b00";
+
+    ctx.fillRect(
+        0,0,512,512
+    );
+
+
+    for(let i=0;i<900;i++){
+
+        const x =
+            Math.random()*512;
+
+        const y =
+            Math.random()*512;
+
+        const r =
+            2+Math.random()*14;
+
+        const alpha =
+            0.1+Math.random()*0.35;
+
+        ctx.fillStyle =
+            "rgba(255,210,50,"+
+            alpha+
+            ")";
+
+        ctx.beginPath();
+
+        ctx.arc(
+            x,y,r,
+            0,
+            Math.PI*2
+        );
+
+        ctx.fill();
+    }
+
+    return new THREE.CanvasTexture(
+        canvas
+    );
+}
+
+
+/* =====================================================
+   SUN
+===================================================== */
+
+const sunTexture =
+    createSunTexture();
+
+
+const sun =
+    new THREE.Mesh(
+
+        new THREE.SphereGeometry(
+            13,
+            64,
+            64
+        ),
+
+        new THREE.MeshBasicMaterial({
+            map:sunTexture
+        })
+    );
+
+
+scene.add(sun);
+
+
+/* SUN GLOW */
+
+const sunGlow =
+    new THREE.Mesh(
+
+        new THREE.SphereGeometry(
+            18,
+            48,
+            48
+        ),
+
+        new THREE.MeshBasicMaterial({
+
+            color:0xff6600,
+
+            transparent:true,
+
+            opacity:0.15,
+
+            side:THREE.BackSide
+        })
+    );
+
+
+scene.add(sunGlow);
+
+
+/* =====================================================
+   ORBITS
+===================================================== */
+
+function createOrbit(radius){
+
+    const geometry =
+        new THREE.RingGeometry(
+            radius-0.15,
+            radius+0.15,
+            128
+        );
+
+    const material =
+        new THREE.MeshBasicMaterial({
+
+            color:0x405060,
+
+            side:THREE.DoubleSide,
+
+            transparent:true,
+
+            opacity:0.32
+        });
+
+    const orbit =
+        new THREE.Mesh(
+            geometry,
+            material
+        );
+
+    orbit.rotation.x =
+        Math.PI/2;
+
+    scene.add(orbit);
+}
+
+
+/* =====================================================
+   PLANETS
+===================================================== */
+
+const planets = [];
+
+
+function createPlanet(
+    name,
+    size,
+    orbitDistance,
+    color,
+    speed,
+    info,
+    textureType
+){
+
+    createOrbit(orbitDistance);
+
+
+    const orbit =
+        new THREE.Group();
+
+    scene.add(orbit);
+
+
+    const texture =
+        createPlanetTexture(
+            color,
+            textureType
+        );
+
+
+    const planet =
+        new THREE.Mesh(
+
+            new THREE.SphereGeometry(
+                size,
+                64,
+                64
+            ),
+
+            new THREE.MeshStandardMaterial({
+
+                map:texture,
+
+                roughness:0.85,
+
+                metalness:0
+            })
+        );
+
+
+    planet.position.x =
+        orbitDistance;
+
+
+    orbit.add(planet);
+
+
+    const data = {
+
+        name:name,
+        size:size,
+        mesh:planet,
+        orbit:orbit,
+        speed:speed,
+        info:info
+
+    };
+
+
+    planets.push(data);
+
+    return data;
+}
+
+
+/* =====================================================
+   CREATE SOLAR SYSTEM
+===================================================== */
+
+createPlanet(
+    "Mercury",
+    2,
+    30,
+    "#888888",
+    0.012,
+    "Mercury is the closest planet to the Sun.",
+    "normal"
+);
+
+
+createPlanet(
+    "Venus",
+    3.2,
+    45,
+    "#c98d4d",
+    0.009,
+    "Venus is the hottest planet in our Solar System.",
+    "normal"
+);
+
+
+const earthData =
+    createPlanet(
+        "Earth",
+        3.6,
+        65,
+        "#1565ff",
+        0.006,
+        "Earth is our home planet.",
+        "earth"
+    );
+
+
+createPlanet(
+    "Mars",
+    2.7,
+    88,
+    "#c1440e",
+    0.005,
+    "Mars is known as the Red Planet.",
+    "mars"
+);
+
+
+const jupiterData =
+    createPlanet(
+        "Jupiter",
+        8.5,
+        125,
+        "#d6a67a",
+        0.003,
+        "Jupiter is the largest planet.",
+        "jupiter"
+    );
+
+
+const saturnData =
+    createPlanet(
+        "Saturn",
+        7.3,
+        170,
+        "#e3c28d",
+        0.0024,
+        "Saturn is famous for its rings.",
+        "saturn"
+    );
+
+
+createPlanet(
+    "Uranus",
+    5.2,
+    215,
+    "#65d8e7",
+    0.0018,
+    "Uranus is an ice giant.",
+    "normal"
+);
+
+
+createPlanet(
+    "Neptune",
+    4.9,
+    260,
+    "#3158d4",
+    0.0013,
+    "Neptune is the farthest major planet.",
+    "normal"
+);
+
+
+/* =====================================================
+   EARTH ATMOSPHERE
+===================================================== */
+
+const atmosphere =
+    new THREE.Mesh(
+
+        new THREE.SphereGeometry(
+            3.82,
+            64,
+            64
+        ),
+
+        new THREE.MeshBasicMaterial({
+
+            color:0x4abfff,
+
+            transparent:true,
+
+            opacity:0.13,
+
+            side:THREE.BackSide
+        })
+    );
+
+
+earthData.mesh.add(
+    atmosphere
+);
+
+
+/* =====================================================
+   SATURN RINGS
+===================================================== */
+
+const ring =
+    new THREE.Mesh(
+
+        new THREE.RingGeometry(
+            9.5,
+            17,
+            128
+        ),
+
+        new THREE.MeshBasicMaterial({
+
+            color:0xd8c08c,
+
+            side:THREE.DoubleSide,
+
+            transparent:true,
+
+            opacity:0.75
+        })
+    );
+
+
+ring.rotation.x =
+    Math.PI/2.5;
+
+
+saturnData.mesh.add(ring);
+
+
+/* =====================================================
+   EARTH MOON
+===================================================== */
+
+const moonOrbit =
+    new THREE.Group();
+
+earthData.mesh.add(
+    moonOrbit
+);
+
+
+const moon =
+    new THREE.Mesh(
+
+        new THREE.SphereGeometry(
+            0.9,
+            32,
+            32
+        ),
+
+        new THREE.MeshStandardMaterial({
+
+            color:0xb8b8b8,
+
+            roughness:1
+        })
+    );
+
+
+moon.position.x = 9;
+
+moonOrbit.add(moon);
+
+
+/* =====================================================
+   RAYCASTER
+===================================================== */
+
+const raycaster =
+    new THREE.Raycaster();
+
+const mouse =
+    new THREE.Vector2();
+
+let selectedPlanet = null;
+
+
+/* UI */
+
+const planetInfo =
+    document.getElementById(
+        "planetInfo"
+    );
+
+const planetName =
+    document.getElementById(
+        "planetName"
+    );
+
+const planetDetails =
+    document.getElementById(
+        "planetDetails"
+    );
+
+const backButton =
+    document.getElementById(
+        "backButton"
+    );
+
+
+function setMousePosition(e){
+
+    const rect =
+        renderer.domElement
+        .getBoundingClientRect();
+
+
+    mouse.x =
+        ((e.clientX-rect.left)/
+        rect.width)*2-1;
+
+
+    mouse.y =
+        -((e.clientY-rect.top)/
+        rect.height)*2+1;
+}
+
+
+/* =====================================================
+   CLICK
+===================================================== */
+
+renderer.domElement.addEventListener(
+    "click",
+    function(e){
+
+        if(moved) return;
+
+        setMousePosition(e);
+
+        raycaster.setFromCamera(
+            mouse,
+            camera
+        );
+
+
+        const objects =
+            planets.map(
+                p=>p.mesh
+            );
+
+        objects.push(sun);
+
+
+        const hits =
+            raycaster.intersectObjects(
+                objects
+            );
+
+
+        if(hits.length === 0)
+            return;
+
+
+        const clicked =
+            hits[0].object;
+
+
+        if(clicked === sun){
+
+            selectedPlanet = null;
+
+            planetName.textContent =
+                "Sun";
+
+            planetDetails.textContent =
+                "The Sun is the star at the center of our Solar System.";
+
+            planetInfo.style.display =
+                "block";
+
+            backButton.style.display =
+                "block";
+
+            target.set(0,0,0);
+
+            distance = 55;
+
+            return;
+        }
+
+
+        selectedPlanet =
+            planets.find(
+                p=>p.mesh===clicked
+            );
+
+
+        if(!selectedPlanet)
+            return;
+
+
+        planetName.textContent =
+            selectedPlanet.name;
+
+        planetDetails.textContent =
+            selectedPlanet.info;
+
+        planetInfo.style.display =
+            "block";
+
+        backButton.style.display =
+            "block";
+
+
+        const pos =
+            new THREE.Vector3();
+
+
+        selectedPlanet.mesh
+            .getWorldPosition(pos);
+
+
+        target.copy(pos);
+
+
+        distance =
+            Math.max(
+                selectedPlanet.size*6,
+                25
+            );
+    }
+);
+
+
+/* =====================================================
+   BACK
+===================================================== */
+
+backButton.addEventListener(
+    "click",
+    function(){
+
+        selectedPlanet = null;
+
+        target.set(0,0,0);
+
+        distance = 340;
+
+        planetInfo.style.display =
+            "none";
+
+        backButton.style.display =
+            "none";
+    }
+);
+
+
+/* =====================================================
+   ANIMATION
+===================================================== */
+
+function animate(){
+
+    requestAnimationFrame(animate);
+
+
+    planets.forEach(function(p){
+
+        p.orbit.rotation.y +=
+            p.speed;
+
+        p.mesh.rotation.y +=
+            0.008;
+    });
+
+
+    moonOrbit.rotation.y +=
+        0.025;
+
+
+    moon.rotation.y +=
+        0.01;
+
+
+    sun.rotation.y +=
+        0.002;
+
+
+    const pulse =
+        1+
+        Math.sin(Date.now()*0.002)
+        *0.025;
+
+
+    sunGlow.scale.set(
+        pulse,
+        pulse,
+        pulse
+    );
+
+
+    stars.rotation.y +=
+        0.000025;
+
+
+    if(selectedPlanet){
+        const pop =
+           new THREE.Vector3();
+           target.lerp(
+            pos,
+            0.08
+           );
+    }
+
+    updateCamera();
+
+    renderer.render(
+    scene,
+    camera
+);
+}
+
+// ============================================================
+// RESIZE
+// ============================================================
+
+window.addEventListener(
+    "resize",
+    function () {
+
+        camera.aspect =
+            window.innerWidth /
+            window.innerHeight;
+
+        camera.updateProjectionMatrix();
+
+        renderer.setSize(
+            window.innerWidth,
+            window.innerHeight
+        );
+
+        renderer.setPixelRatio(
+            Math.min(
+                window.devicePixelRatio,
+                2
+            )
+        );
+
+    }
+);
+
+
+// ============================================================
+// START ANIMATION
+// ============================================================
+
+animate();
+
+</script>
+
+</body>
+</html>
